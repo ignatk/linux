@@ -1,0 +1,127 @@
+name: Lore patchset review
+
+on:
+  workflow_dispatch:
+    inputs:
+      patchset:
+        description: Lore URL or Message-ID
+        required: true
+        type: string
+      base:
+        description: Base branch in this repository
+        required: true
+        type: string
+        default: master
+      version:
+        description: "Series version number (empty: b4 selects)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      base_sha: ${{ steps.validate.outputs.base_sha }}
+      base: ${{ steps.validate.outputs.base }}
+      message_id: ${{ steps.validate.outputs.message_id }}
+      version: ${{ steps.prepare.outputs.version }}
+      cover: ${{ steps.prepare.outputs.cover }}
+      head_sha: ${{ steps.prepare.outputs.head_sha }}
+      unsafe: ${{ steps.prepare.outputs.unsafe }}
+    steps:
+      - name: Check out trusted automation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          path: automation
+      - name: Validate inputs and resolve base
+        id: validate
+        env:
+          INPUT_PATCHSET: ${{ inputs.patchset }}
+          INPUT_BASE: ${{ inputs.base }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 automation/.github/lore-review/review.py validate
+      - name: Check out selected base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.validate.outputs.base_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: kernel
+      - name: Install b4
+        run: |
+          python3 -m venv "$RUNNER_TEMP/b4"
+          "$RUNNER_TEMP/b4/bin/pip" install 'b4==0.16.0'
+          echo "$RUNNER_TEMP/b4/bin" >> "$GITHUB_PATH"
+      - name: Apply series
+        id: prepare
+        env:
+          MESSAGE_ID: ${{ steps.validate.outputs.message_id }}
+          INPUT_VERSION: ${{ inputs.version }}
+          BASE_SHA: ${{ steps.validate.outputs.base_sha }}
+        run: python3 automation/.github/lore-review/review.py prepare
+      - name: Upload prepared series
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lore-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            review-output/series.bundle
+            review-output/b4.log
+            review-output/*.cover
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload b4 diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lore-review-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: review-output/b4.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out trusted automation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          path: automation
+      - name: Check out selected base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.prepare.outputs.base_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: kernel
+      - name: Download prepared series
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: lore-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: review-output
+      - name: Publish PR and request review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPILOT_REVIEW_TOKEN: ${{ secrets.COPILOT_REVIEW_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          BASE: ${{ needs.prepare.outputs.base }}
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          MESSAGE_ID: ${{ needs.prepare.outputs.message_id }}
+          SERIES_VERSION: ${{ needs.prepare.outputs.version }}
+          COVER_AVAILABLE: ${{ needs.prepare.outputs.cover }}
+          UNSAFE_REVIEW_FILES: ${{ needs.prepare.outputs.unsafe }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 automation/.github/lore-review/review.py publish

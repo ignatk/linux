@@ -40,6 +40,16 @@ resolved once, then checked for movement before and after PR creation. A later
 base movement can still change GitHub's displayed diff; recheck it before
 relying on a review.
 
+The separate **Sync cryptodev** workflow updates this fork's `cryptodev`
+branch from the `master` branch of Herbert's cryptodev tree every six hours
+and can also be run manually from `master`. It only permits fast-forward
+updates. If upstream rewinds, the branches diverge, a branch is protected, or
+the upstream cannot be reached, the sync fails visibly rather than overwriting
+history; inspect the run and resolve the situation manually. The workflow
+uses the built-in Actions token and does not use `COPILOT_REVIEW_TOKEN`.
+When GitHub does not already have the upstream commit, the workflow fetches
+the kernel.org history, which may take substantial network and runner resources.
+
 Optionally enter a numeric series version. Otherwise b4 chooses the highest
 version it finds in the retrieved thread. b4 may reconstruct a partial reroll
 and add valid follow-up review trailers; its warnings, attestation information
